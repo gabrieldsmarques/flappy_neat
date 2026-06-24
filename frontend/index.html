@@ -1,0 +1,489 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Flappy Bird — Agente NEAT</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: linear-gradient(135deg, #0c1c59 0%, #1852a0 100%);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 32px 16px;
+      color: #fff;
+    }
+    h1 { font-size: 2rem; font-weight: 800; letter-spacing: 1px; margin-bottom: 4px; }
+    h1 span { color: #f5d442; }
+    .subtitle { font-size: 0.9rem; opacity: 0.7; margin-bottom: 20px; }
+
+    #fb-canvas {
+      display: block;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.15);
+      cursor: pointer;
+    }
+
+    #fb-stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      width: 400px;
+      margin-top: 14px;
+    }
+    .fb-stat {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px;
+      padding: 8px 10px;
+      text-align: center;
+    }
+    .fb-stat .lbl { font-size: 11px; opacity: 0.6; text-transform: uppercase; letter-spacing: 0.7px; }
+    .fb-stat .val { font-size: 20px; font-weight: 700; color: #f5d442; }
+
+    #fb-hud {
+      width: 400px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 8px;
+      padding: 10px 14px;
+      font-size: 12px;
+      color: rgba(255,255,255,0.65);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 8px;
+    }
+    .net-bar-track {
+      flex: 1;
+      background: rgba(255,255,255,0.15);
+      border-radius: 4px;
+      height: 10px;
+      position: relative;
+      overflow: visible;
+    }
+    .net-bar-fill { height: 100%; border-radius: 4px; transition: width 0.05s; }
+    .net-thr {
+      position: absolute;
+      top: -3px; bottom: -3px;
+      width: 2px;
+      background: #f5d442;
+      left: 52%;
+    }
+    #fb-action-badge {
+      font-size: 12px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 20px;
+      white-space: nowrap;
+    }
+
+    #fb-controls {
+      display: flex;
+      gap: 10px;
+      margin-top: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    #fb-controls button {
+      padding: 8px 18px;
+      border: 1px solid rgba(255,255,255,0.25);
+      border-radius: 8px;
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    #fb-controls button:hover { background: rgba(255,255,255,0.18); }
+
+    .hint {
+      margin-top: 10px;
+      font-size: 11px;
+      opacity: 0.4;
+    }
+
+    /* Seção de predição manual */
+    .card {
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 14px;
+      padding: 22px 26px;
+      width: 400px;
+      margin-top: 20px;
+    }
+    .card h2 { font-size: 0.75rem; text-transform: uppercase; letter-spacing: 2px; opacity: 0.5; margin-bottom: 16px; }
+    .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .field label { display: block; font-size: 0.75rem; opacity: 0.65; margin-bottom: 5px; text-transform: uppercase; letter-spacing: 0.7px; }
+    .field input[type="range"] { width: 100%; accent-color: #f5d442; cursor: pointer; }
+    .field .val-display { font-size: 1rem; font-weight: 700; color: #f5d442; margin-top: 3px; }
+    .field .hint-sm { font-size: 0.68rem; opacity: 0.4; margin-top: 2px; }
+    #btn-api {
+      width: 100%;
+      margin-top: 18px;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.95rem;
+      font-weight: 700;
+      cursor: pointer;
+      background: linear-gradient(90deg, #f5d442, #f39c12);
+      color: #0c1c59;
+      letter-spacing: 0.5px;
+      transition: opacity 0.2s;
+    }
+    #btn-api:hover { opacity: 0.9; }
+    #btn-api:disabled { opacity: 0.4; cursor: not-allowed; }
+    #api-result { margin-top: 12px; font-size: 13px; min-height: 20px; opacity: 0.75; text-align: center; }
+    #api-result.ok    { color: #2ecc71; opacity: 1; }
+    #api-result.error { color: #ff6b6b; opacity: 1; }
+  </style>
+</head>
+<body>
+
+<h1>Flappy Bird <span>NEAT</span></h1>
+<p class="subtitle">Agente por neuroevolução — pesos reais do best_genome.pkl</p>
+
+<canvas id="fb-canvas" width="400" height="500"></canvas>
+
+<div id="fb-stats">
+  <div class="fb-stat"><div class="lbl">Pontuação</div><div class="val" id="st-score">0</div></div>
+  <div class="fb-stat"><div class="lbl">Recorde</div><div class="val" id="st-best">0</div></div>
+  <div class="fb-stat"><div class="lbl">Geração</div><div class="val" id="st-gen">1</div></div>
+  <div class="fb-stat"><div class="lbl">Mortes</div><div class="val" id="st-deaths">0</div></div>
+</div>
+
+<div id="fb-hud">
+  <span id="fb-action-badge">—</span>
+  <div style="flex:1">
+    <div style="display:flex;justify-content:space-between;margin-bottom:4px;">
+      <span>output da rede neural</span>
+      <span id="net-out-lbl">0.000</span>
+    </div>
+    <div class="net-bar-track">
+      <div class="net-bar-fill" id="net-bar" style="width:0%"></div>
+      <div class="net-thr"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;margin-top:3px;font-size:10px;opacity:0.4;">
+      <span>0.0</span><span>threshold 0.52</span><span>1.0</span>
+    </div>
+  </div>
+</div>
+
+<div id="fb-controls">
+  <button id="btn-pause">Pausar</button>
+  <button id="btn-speed">Velocidade: 1×</button>
+  <button id="btn-mode">Modo: NEAT</button>
+</div>
+<p class="hint">Modo humano: ESPAÇO ou clique no canvas para pular</p>
+
+<!-- Seção de consulta manual à API -->
+<div class="card">
+  <h2>Consultar API Flask (backend)</h2>
+  <div class="field-grid">
+    <div class="field">
+      <label>bird_y (px)</label>
+      <input type="range" id="api_bird_y" min="20" max="550" value="300" step="1" />
+      <div class="val-display" id="api_bird_y_val">300</div>
+      <div class="hint-sm">0=topo · 600=chão</div>
+    </div>
+    <div class="field">
+      <label>bird_vy (px/f)</label>
+      <input type="range" id="api_bird_vy" min="-10" max="12" value="0" step="0.5" />
+      <div class="val-display" id="api_bird_vy_val">0.0</div>
+      <div class="hint-sm">negativo = subindo</div>
+    </div>
+    <div class="field">
+      <label>pipe_dist (px)</label>
+      <input type="range" id="api_pipe_dist" min="0" max="350" value="150" step="1" />
+      <div class="val-display" id="api_pipe_dist_val">150</div>
+    </div>
+    <div class="field">
+      <label>gap_y (px)</label>
+      <input type="range" id="api_gap_y" min="130" max="420" value="250" step="1" />
+      <div class="val-display" id="api_gap_y_val">250</div>
+    </div>
+  </div>
+  <button id="btn-api">Consultar API (localhost:5000)</button>
+  <div id="api-result">Backend precisa estar rodando em localhost:5000</div>
+</div>
+
+<script>
+// ── Constantes do jogo ─────────────────────────────────────────
+const CW=400, CH=500;
+const GRAVITY=0.45, JUMP_VEL=-7.5, PIPE_SPEED=3;
+const PIPE_GAP=160, PIPE_INTERVAL=80;
+const BIRD_X=80, BIRD_R=14, GROUND_H=50;
+const SCREEN_H_GAME=600;
+const FLAP_THR=0.52;
+
+// ── Rede neural (pesos extraídos do best_genome.pkl) ───────────
+// Conexões ativas: (-3,0) w=-1.0  |  (-4,0) w=-0.1982
+// Inputs neat: -1=v0, -2=v1, -3=v2(acima_vao), -4=v3(abaixo_vao)
+// Nó 0 (saída): bias=0.2105, ativação=sigmoid
+const W_V2=-1.0, W_V3=-0.1982, BIAS=0.2105;
+
+function sigmoid(x){ return 1/(1+Math.exp(-x)); }
+
+function getVision(birdY,birdVy,pipeDist,gapY){
+  const v0=Math.max(-1,Math.min(1,birdVy/15));
+  const v1=1-Math.max(0,Math.min(1,pipeDist/(CW-BIRD_X)));
+  const v2=Math.max(0,Math.min(1,Math.max(0,(gapY+PIPE_GAP/2)-birdY)/SCREEN_H_GAME));
+  const v3=Math.max(0,Math.min(1,Math.max(0,birdY-(gapY-PIPE_GAP/2))/SCREEN_H_GAME));
+  return [v0,v1,v2,v3];
+}
+
+function neatDecide(birdY,birdVy,pipeDist,gapY){
+  const [v0,v1,v2,v3]=getVision(birdY,birdVy,pipeDist,gapY);
+  const out=sigmoid(W_V2*v2+W_V3*v3+BIAS);
+  return {out, action: out>FLAP_THR?1:0, vision:[v0,v1,v2,v3]};
+}
+
+// ── Estado do jogo ─────────────────────────────────────────────
+let bird,pipes,frame,score,best=0,deaths=0,gen=1;
+let done,groundOffset=0;
+let humanMode=false,paused=false,speed=1;
+let jumpQueued=false;
+
+function randInt(a,b){return Math.floor(Math.random()*(b-a+1))+a;}
+
+function resetGame(){
+  bird={y:SCREEN_H_GAME/2,vy:0,alive:true};
+  pipes=[]; frame=0; score=0; done=false; groundOffset=0;
+}
+resetGame();
+
+function nextPipe(){
+  for(const p of pipes){ if(p.x+26>BIRD_X) return p; }
+  return null;
+}
+
+function stepGame(action){
+  if(action===1) bird.vy=JUMP_VEL;
+  bird.vy+=GRAVITY; bird.y+=bird.vy;
+  frame++;
+  groundOffset=(groundOffset+PIPE_SPEED)%40;
+  if(frame%PIPE_INTERVAL===0)
+    pipes.push({x:CW+26,gapY:randInt(130,SCREEN_H_GAME-130-50),passed:false});
+  for(const p of pipes){
+    p.x-=PIPE_SPEED;
+    if(!p.passed&&p.x+26<BIRD_X){p.passed=true;score++;}
+  }
+  pipes=pipes.filter(p=>p.x>-60);
+  if(bird.y-BIRD_R<=0||bird.y+BIRD_R>=SCREEN_H_GAME-50) bird.alive=false;
+  for(const p of pipes){
+    const bx1=BIRD_X-BIRD_R,bx2=BIRD_X+BIRD_R,by1=bird.y-BIRD_R,by2=bird.y+BIRD_R;
+    if(bx2>p.x-26&&bx1<p.x+26)
+      if(by1<p.gapY-PIPE_GAP/2||by2>p.gapY+PIPE_GAP/2) bird.alive=false;
+  }
+  done=!bird.alive;
+}
+
+// ── Render ─────────────────────────────────────────────────────
+const canvas=document.getElementById('fb-canvas');
+const ctx=canvas.getContext('2d');
+
+function scaleY(y){return y*(CH-GROUND_H)/(SCREEN_H_GAME-50);}
+
+function drawBg(){
+  ctx.fillStyle='#0d1f5c'; ctx.fillRect(0,0,CW,CH);
+  ctx.fillStyle='rgba(255,255,255,0.04)';
+  [[80,60,50,20],[280,100,70,22],[340,40,40,15]].forEach(([x,y,rx,ry])=>{
+    ctx.beginPath(); ctx.ellipse(x,y,rx,ry,0,0,Math.PI*2); ctx.fill();
+  });
+}
+
+function drawPipe(px,gapY){
+  const gy=scaleY(gapY), halfG=PIPE_GAP*(CH-GROUND_H)/(SCREEN_H_GAME-50)/2;
+  const topH=gy-halfG, botY=gy+halfG, botH=CH-GROUND_H-botY;
+  const pw=52,cap=20,rx=px-pw/2;
+  [[0,topH,true],[botY,botH,false]].forEach(([ry,rh,isTop])=>{
+    if(rh<=0) return;
+    ctx.fillStyle='#4caf2a'; ctx.fillRect(rx,ry,pw,rh);
+    ctx.fillStyle='#7ada48'; ctx.fillRect(rx,ry,5,rh);
+    ctx.fillStyle='#2e7a15'; ctx.fillRect(rx+pw-5,ry,5,rh);
+    const cx2=rx-6,cw2=pw+12;
+    ctx.fillStyle='#4caf2a';
+    if(isTop) ctx.fillRect(cx2,ry+rh-cap,cw2,cap);
+    else ctx.fillRect(cx2,ry,cw2,cap);
+    ctx.fillStyle='#2e7a15';
+    if(isTop){ctx.fillRect(cx2,ry+rh-cap,5,cap);ctx.fillRect(cx2+cw2-5,ry+rh-cap,5,cap);}
+    else{ctx.fillRect(cx2,ry,5,cap);ctx.fillRect(cx2+cw2-5,ry,5,cap);}
+  });
+}
+
+function drawGround(){
+  const gy=CH-GROUND_H;
+  ctx.fillStyle='#c8a87a'; ctx.fillRect(0,gy,CW,GROUND_H);
+  ctx.fillStyle='#9e7a4a'; ctx.fillRect(0,gy,CW,5);
+  ctx.strokeStyle='#9e7a4a'; ctx.lineWidth=1;
+  for(let i=-1;i<CW/40+2;i++){
+    const x=i*40-groundOffset;
+    ctx.beginPath();ctx.moveTo(x,gy+5);ctx.lineTo(x,CH);ctx.stroke();
+  }
+}
+
+function drawBird(){
+  const by=scaleY(bird.y);
+  const angle=Math.max(-35,Math.min(35,-bird.vy*4));
+  ctx.save(); ctx.translate(BIRD_X,by); ctx.rotate(angle*Math.PI/180);
+  ctx.beginPath(); ctx.arc(0,0,BIRD_R,0,Math.PI*2);
+  ctx.fillStyle='#f5d442'; ctx.fill();
+  ctx.strokeStyle='#c9a800'; ctx.lineWidth=1.5; ctx.stroke();
+  ctx.fillStyle='#e67e22';
+  ctx.beginPath(); ctx.moveTo(BIRD_R-2,-2); ctx.lineTo(BIRD_R+7,1); ctx.lineTo(BIRD_R-2,4); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(5,-4,4,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#222'; ctx.beginPath(); ctx.arc(6,-3,2,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function drawVisionLines(){
+  const p=nextPipe(); if(!p) return;
+  const by=scaleY(bird.y), gy=scaleY(p.gapY);
+  const halfG=PIPE_GAP*(CH-GROUND_H)/(SCREEN_H_GAME-50)/2;
+  ctx.setLineDash([4,5]); ctx.lineWidth=1;
+  ctx.strokeStyle='rgba(255,220,50,0.35)';
+  ctx.beginPath();ctx.moveTo(BIRD_X,by);ctx.lineTo(p.x,gy);ctx.stroke();
+  ctx.strokeStyle='rgba(100,200,255,0.3)';
+  ctx.beginPath();ctx.moveTo(BIRD_X,by);ctx.lineTo(p.x,gy-halfG);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(BIRD_X,by);ctx.lineTo(p.x,gy+halfG);ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawScore(){
+  ctx.fillStyle='#fff'; ctx.font='bold 36px sans-serif'; ctx.textAlign='center';
+  ctx.fillText(score,CW/2,44);
+  ctx.font='13px sans-serif'; ctx.fillStyle='rgba(255,255,255,0.5)';
+  ctx.fillText('Recorde: '+best,CW/2,64);
+  ctx.textAlign='left';
+}
+
+function drawGameOver(){
+  ctx.fillStyle='rgba(0,0,0,0.55)'; ctx.fillRect(0,0,CW,CH);
+  ctx.fillStyle='#ff6b6b'; ctx.font='bold 32px sans-serif'; ctx.textAlign='center';
+  ctx.fillText('Fim de jogo',CW/2,CH/2-50);
+  ctx.fillStyle='#fff'; ctx.font='18px sans-serif';
+  ctx.fillText('Pontuação: '+score,CW/2,CH/2-10);
+  ctx.fillStyle='#f5d442';
+  ctx.fillText('Recorde: '+best,CW/2,CH/2+22);
+  ctx.fillStyle='rgba(255,255,255,0.4)'; ctx.font='13px sans-serif';
+  ctx.fillText('Reiniciando...',CW/2,CH/2+60);
+  ctx.textAlign='left';
+}
+
+function updateHUD(out,action){
+  const badge=document.getElementById('fb-action-badge');
+  badge.textContent=action===1?'▲ PULAR':'▼ não pular';
+  badge.style.background=action===1?'#2ecc71':'#9b59b6';
+  badge.style.color='#fff';
+  document.getElementById('net-bar').style.width=(out*100).toFixed(1)+'%';
+  document.getElementById('net-bar').style.background=action===1?'#2ecc71':'#9b59b6';
+  document.getElementById('net-out-lbl').textContent=out.toFixed(3);
+  document.getElementById('st-score').textContent=score;
+  document.getElementById('st-best').textContent=best;
+  document.getElementById('st-gen').textContent=gen;
+  document.getElementById('st-deaths').textContent=deaths;
+}
+
+// ── Loop ───────────────────────────────────────────────────────
+let lastTime=0;
+function loop(ts){
+  requestAnimationFrame(loop);
+  if(paused) return;
+  const dt=ts-lastTime; lastTime=ts;
+  const steps=Math.min(Math.floor(dt/16.67*speed),10);
+  for(let s=0;s<steps;s++){
+    if(done){
+      if(score>best) best=score;
+      deaths++; gen++; resetGame(); break;
+    }
+    let action=0, out=0;
+    if(humanMode){
+      if(jumpQueued){action=1;jumpQueued=false;}
+    } else {
+      const p=nextPipe();
+      const res=neatDecide(bird.y,bird.vy,p?p.x-BIRD_X:CW,p?p.gapY:SCREEN_H_GAME/2);
+      action=res.action; out=res.out;
+      if(s===steps-1) updateHUD(out,action);
+    }
+    stepGame(action);
+  }
+  drawBg();
+  for(const p of pipes) drawPipe(p.x,p.gapY);
+  if(!humanMode) drawVisionLines();
+  drawBird(); drawGround(); drawScore();
+  if(done) drawGameOver();
+  if(humanMode){
+    const b=document.getElementById('fb-action-badge');
+    b.textContent='Modo humano'; b.style.background='#e67e22'; b.style.color='#fff';
+    document.getElementById('st-score').textContent=score;
+    document.getElementById('st-best').textContent=best;
+  }
+}
+requestAnimationFrame(loop);
+
+// ── Controles ──────────────────────────────────────────────────
+document.getElementById('btn-pause').addEventListener('click',function(){
+  paused=!paused; if(!paused) lastTime=performance.now();
+  this.textContent=paused?'Retomar':'Pausar';
+});
+
+const speeds=[1,2,4]; let si=0;
+document.getElementById('btn-speed').addEventListener('click',function(){
+  si=(si+1)%speeds.length; speed=speeds[si];
+  this.textContent='Velocidade: '+speed+'×';
+});
+
+document.getElementById('btn-mode').addEventListener('click',function(){
+  humanMode=!humanMode;
+  this.textContent=humanMode?'Modo: Humano':'Modo: NEAT';
+  resetGame(); jumpQueued=false;
+});
+
+document.addEventListener('keydown',e=>{if(e.code==='Space'&&humanMode){e.preventDefault();jumpQueued=true;}});
+canvas.addEventListener('click',()=>{if(humanMode) jumpQueued=true;});
+canvas.addEventListener('touchstart',e=>{e.preventDefault();if(humanMode) jumpQueued=true;},{passive:false});
+
+// ── Sliders da seção API ───────────────────────────────────────
+['api_bird_y','api_bird_vy','api_pipe_dist','api_gap_y'].forEach(id=>{
+  const el=document.getElementById(id);
+  const disp=document.getElementById(id+'_val');
+  el.addEventListener('input',()=>{
+    disp.textContent=id==='api_bird_vy'?parseFloat(el.value).toFixed(1):el.value;
+  });
+});
+
+document.getElementById('btn-api').addEventListener('click',async()=>{
+  const btn=document.getElementById('btn-api');
+  const res=document.getElementById('api-result');
+  btn.disabled=true; btn.textContent='Consultando...';
+  res.className=''; res.textContent='Aguardando resposta...';
+  try{
+    const r=await fetch('http://localhost:5000/predict',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        bird_y:parseFloat(document.getElementById('api_bird_y').value),
+        bird_vy:parseFloat(document.getElementById('api_bird_vy').value),
+        pipe_dist:parseFloat(document.getElementById('api_pipe_dist').value),
+        gap_y:parseFloat(document.getElementById('api_gap_y').value),
+      })
+    });
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json();
+    res.className='ok';
+    res.textContent=`V ${d.action_label}  |  output=${d.output}  |  threshold=${d.threshold}`;
+  }catch(e){
+    res.className='error';
+    res.textContent='X '+e.message+' — verifique se o backend está em localhost:5000';
+  }finally{
+    btn.disabled=false; btn.textContent='Consultar API (localhost:5000)';
+  }
+});
+</script>
+</body>
+</html>
